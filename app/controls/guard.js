@@ -306,12 +306,15 @@ class Guard {
     // A lasting visual change requires a new decision on the same field.
     // Never switch targets, retry a keystroke or loop approval dialogs.
     await verify();
-    if (!(await this.approve({ step, signal, ...fresh, changed: true })))
-      throw Error("Action cancelled");
-    signal.throwIfAborted();
-    await this.delay(85);
-    signal.throwIfAborted();
-    await check(true);
+    // A repaint alone does not change the original review policy.
+    if (!proposal.automatic || this.reviewMode() !== "never") {
+      if (!(await this.approve({ step, signal, ...fresh, changed: true })))
+        throw Error("Action cancelled");
+      signal.throwIfAborted();
+      await this.delay(85);
+      signal.throwIfAborted();
+      await check(true);
+    }
     if (await compare(fresh.frame)) {
       this.diagnostic("persistent-repaint");
       shifted("Paused · Wait for the field to settle before continuing.");
@@ -390,6 +393,8 @@ class Guard {
             ? "unknown"
             : null)
         : null;
+    const automatic =
+      !requireReview && item?.number == null && this.reviewMode() === "never";
     if (review && (requireReview || this.asks(step, item, kind))) {
       if (keyboard) {
         // A previous click or shortcut can leave an older screen in the
@@ -425,11 +430,11 @@ class Guard {
     }
     // Validate the focused control immediately before dispatch, after the
     // driver has connected. A blinking video outside this field is irrelevant.
-    if (keyboard) return { keyboard, frame, area };
+    if (keyboard) return { keyboard, frame, area, automatic };
     // Cua does not move the pointer before dispatch. Production checks the
     // approved target once, immediately before sending input.
     if ((preflight || checkAtDispatch) && (click || step.action === "drag")) {
-      const proposal = { frame, target: item?.target, item };
+      const proposal = { frame, target: item?.target, item, automatic };
       if (checkAtDispatch) return proposal;
       await this.recheck(proposal, step, { check }, true);
       await check();
@@ -512,23 +517,26 @@ class Guard {
       shifted(changed);
     await context.check();
     signal.throwIfAborted();
-    if (
-      !(await this.approve({
-        step,
-        item,
-        frame: preview,
-        signal,
-        changed: true,
-      }))
-    )
-      throw Error("Action cancelled");
-    signal.throwIfAborted();
-    await this.delay(85);
-    signal.throwIfAborted();
-    await context.check(true);
-    if (context.restore) {
-      await verifyIdentity();
-      await context.restore();
+    // A repaint alone does not change the original review policy.
+    if (!proposal.automatic || this.reviewMode() !== "never") {
+      if (
+        !(await this.approve({
+          step,
+          item,
+          frame: preview,
+          signal,
+          changed: true,
+        }))
+      )
+        throw Error("Action cancelled");
+      signal.throwIfAborted();
+      await this.delay(85);
+      signal.throwIfAborted();
+      await context.check(true);
+      if (context.restore) {
+        await verifyIdentity();
+        await context.restore();
+      }
     }
     const fresh = await read();
     if (!this.patchMatches(preview, fresh, step)) shifted(changed);

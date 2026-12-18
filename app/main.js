@@ -1450,7 +1450,7 @@ async function execute(steps, localOnly, resolveStep, batch) {
           ambiguous ||
           localOnly ||
           !!resolveStep ||
-          recovery.attempts > 0 ||
+          (recovery.attempts > 0 && config.reviewMode !== "never") ||
           journal.active?.provider === "mcp",
         approve: () => guard.approve({ step, signal }),
         checkFocus,
@@ -1519,7 +1519,7 @@ async function execute(steps, localOnly, resolveStep, batch) {
       : await guard.before(s, checkFocus, {
           requireReview:
             !!resolveStep ||
-            recovery.attempts > 0 ||
+            (recovery.attempts > 0 && config.reviewMode !== "never") ||
             journal.active?.provider === "mcp",
           checkAtDispatch: true,
         });

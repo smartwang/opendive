@@ -916,3 +916,47 @@ test("consequential mode retains review for risky, unnamed and numbered controls
     assert.equal(guard.asks(click, { number: 1 }, null), true);
   }
 });
+
+for (const action of ["click", "type"]) {
+  test(
+    "never: stable " +
+      action +
+      " repaint checks identity without a second prompt",
+    async () => {
+      const keyboard = { id: "local", x: 120, y: 80, width: 480, height: 40 };
+      const { guard, events } = setup({
+        reviewMode: () => "never",
+        snapshot: () => ({ ...view(button), keyboard }),
+        screen: Array(8).fill("hover"),
+        allow: false,
+      });
+      guard.active = () => 1n;
+      guard.access.adapter.keyboard = () => ({ keyboard });
+      const step =
+        action === "click" ? click : { action: "type", text: "hello" };
+      await guard.observe("before", true);
+      const before = await guard.before(step, noop, { checkAtDispatch: true });
+      let sent = 0;
+      await nativeStep(
+        {
+          connect: noop,
+          cursor: noop,
+          call: async (name) => {
+            if (name === "get_screen_size") return bounds;
+            sent++;
+          },
+        },
+        step,
+        null,
+        bounds,
+        guard.signal,
+        () =>
+          action === "click"
+            ? guard.recheck(before, step, { check: noop })
+            : guard.checkKeyboard(before, step, noop),
+      );
+      assert.equal(sent, 1);
+      assert(!events.includes("ask"));
+    },
+  );
+}
