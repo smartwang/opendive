@@ -201,7 +201,35 @@ async function nativeStep(cua, step, last, bounds, signal, check, item) {
           x: Math.min(0.999999, step.x / 1000),
           y: Math.min(0.999999, step.y / 1000),
         };
-  const [name, args] = button || makeInput(step, pos, size);
+  let [name, args] = button || makeInput(step, pos, size);
+  // Some drivers expose window-only double/right click aliases. Desktop
+  // coordinates must never be reinterpreted as window-local coordinates.
+  if ((name === "double_click" || name === "right_click") && tools?.get) {
+    const direct = tools.get(name)?.inputSchema?.properties;
+    const desktop = (fields) =>
+      fields?.scope &&
+      (!fields.scope.enum || fields.scope.enum.includes("desktop"));
+    if (!desktop(direct)) {
+      const click = tools.get("click")?.inputSchema?.properties;
+      const twice = name === "double_click";
+      if (
+        !desktop(click) ||
+        !click.x ||
+        !click.y ||
+        (twice
+          ? !click.count ||
+            click.count.maximum < 2 ||
+            (click.count.enum && !click.count.enum.includes(2))
+          : !click.button ||
+            (click.button.enum && !click.button.enum.includes("right")))
+      )
+        throw Error(
+          "Desktop " + name + " unavailable on this driver. No input sent.",
+        );
+      name = "click";
+      args = { ...args, ...(twice ? { count: 2 } : { button: "right" }) };
+    }
+  }
   await check(Boolean(button));
   signal?.throwIfAborted();
   if (step.action === "scroll" && !step.dy) return;

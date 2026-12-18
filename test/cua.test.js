@@ -476,3 +476,52 @@ test("native drag works in either direction and validates both endpoints before 
   r.protect([step]);
   assert.throws(() => r.assertFresh({ ...step, toX: 40 }), /already sent/);
 });
+
+test("desktop double/right clicks use one compatible dispatch, never window-local aliases", async () => {
+  const props = {
+    scope: { enum: ["window", "desktop"] },
+    x: {},
+    y: {},
+    count: { maximum: 3 },
+    button: { enum: ["left", "right"] },
+  };
+  const tools = new Map([["click", { inputSchema: { properties: props } }]]);
+  const size = { width: 2000, height: 1000 };
+  const calls = [];
+  const cua = {
+    connect: async () => tools,
+    cursor: async () => {},
+    call: async (n, a) => (n === "get_screen_size" ? size : calls.push([n, a])),
+  };
+  for (const action of ["double_click", "right_click"]) {
+    const run = () =>
+      nativeStep(
+        cua,
+        { action, x: 185, y: 600 },
+        null,
+        size,
+        new AbortController().signal,
+        async () => {},
+      );
+    tools.set(action, {
+      inputSchema: { properties: { x: {}, y: {}, pid: {} } },
+    });
+    await run();
+    assert.deepEqual(calls.shift(), [
+      "click",
+      {
+        scope: "desktop",
+        x: 370,
+        y: 600,
+        ...(action === "double_click" ? { count: 2 } : { button: "right" }),
+      },
+    ]);
+    tools.delete("click");
+    await assert.rejects(run(), /unavailable/);
+    assert.equal(calls.length, 0);
+    tools.set(action, { inputSchema: { properties: props } });
+    await run();
+    assert.equal(calls.shift()[0], action);
+    tools.set("click", { inputSchema: { properties: props } });
+  }
+});
