@@ -615,3 +615,43 @@ test("ChatGPT effort is resolved per request from the live catalog", async () =>
     }
   }
 });
+
+test("long playtest continues beyond 20 calls and stops before call 121", async () => {
+  const logs = [];
+  let sent = 0;
+  const { bot } = client(Mock, {
+    act: async () => {
+      sent++;
+    },
+    logRecovery: (e) => logs.push(e),
+  });
+  try {
+    await bot.ask("Test the puzzle");
+    for (let id = 1; id <= 120; id++)
+      await bot.receive(
+        desktopCall(id, { action: "drag", x: 100, y: 100, toX: 300, toY: 400 }),
+      );
+    assert.match(
+      bot.server.messages.at(-1).result.contentItems[0].text,
+      /Remaining tool calls: 0/,
+    );
+    await assert.rejects(bot.receive({ ...tool, id: 121 }), /120 tool calls/);
+    assert.equal(sent, 120);
+    assert.equal(logs.at(-1).reason, "tool-limit");
+  } finally {
+    bot.close();
+  }
+});
+test("unsupported tool returns feedback once without dispatch", async () => {
+  const { bot, events } = client();
+  try {
+    await bot.ask("check game");
+    const bad = { ...tool, params: { ...tool.params, tool: "missing" } };
+    await bot.receive(bad);
+    assert.equal(bot.server.messages.at(-1).result.success, false);
+    await assert.rejects(bot.receive({ ...bad, id: 2 }), /unavailable tool/);
+    assert(!events.some(Array.isArray));
+  } finally {
+    bot.close();
+  }
+});

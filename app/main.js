@@ -609,7 +609,7 @@ function settings() {
     shareControls: config.shareControls === true,
     voiceApproval: !!config.voiceApproval,
     pointerMode: pointerMode(config.pointerMode),
-    effort:config.effort || "auto",
+    effort: config.effort || "auto",
     speed: config.speed || "",
     shortcut,
     startAtLogin: loginStatus.enabled,
@@ -1213,6 +1213,20 @@ function runBatch(steps, localOnly, resolveStep) {
     pauseTask,
   );
 }
+function logRecovery(event) {
+  const file = path.join(app.getPath("userData"), "recovery.jsonl");
+  try {
+    const flag =
+      fs.existsSync(file) && fs.statSync(file).size > 131072 ? "w" : "a";
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n",
+      { flag, mode: 0o600 },
+    );
+  } catch {
+    /* Diagnostics cannot block recovery. */
+  }
+}
 async function dispatchBatch(steps, localOnly, resolveStep) {
   if (executing === epoch || reviewing())
     throw Error("Paused · Another action is pending.");
@@ -1286,20 +1300,7 @@ async function dispatchBatch(steps, localOnly, resolveStep) {
             .toBitmap(),
         };
       },
-      log(event) {
-        const file = path.join(app.getPath("userData"), "recovery.jsonl");
-        try {
-          const flag =
-            fs.existsSync(file) && fs.statSync(file).size > 131072 ? "w" : "a";
-          fs.writeFileSync(
-            file,
-            JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n",
-            { flag, mode: 0o600 },
-          );
-        } catch {
-          /* Diagnostics cannot block recovery. */
-        }
-      },
+      log: logRecovery,
       check() {
         const reason = pauseReason(false, driver, bar, true);
         if (reason) throw new InputPause(reason);
@@ -1756,7 +1757,8 @@ function connect() {
     needsScreen: () => guard.awaitingScreen,
     model: modelSettings(config, providerEnv)[mode],
     ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
-    effort:config.effort || "auto",
+    effort: config.effort || "auto",
+    logRecovery,
     speed: config.speed,
     selected: (model) => ui("model", model),
     audioEnabled: !!config.routerAudio,

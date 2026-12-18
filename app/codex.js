@@ -17,6 +17,9 @@ const { instructions } = require("./realtime");
 const { Speech, noTranscript, beginUtterance } = require("./speech");
 const { takeProviderEnvironment } = require("./providers");
 const turnTimeout = 90000;
+const maxToolCalls = 120;
+const playtestInstructions =
+  " For game testing, work through the requested scope without asking for routine continuation. Inspect the game state after each meaningful action. Judge progress by game state (board, counters, objectives), not animation. If stuck, check for overlays, transitions or a missed drag, then try a different valid move. Never repeat uncertain input blindly. Respect stop, takeover, scope and confirmation rules. Report observed results, reproduction steps and any remaining blockers.";
 // Effort belongs to a turn. A tool reply cannot change a running turn.
 function chooseEffort(levels, setting, text) {
   if (levels.includes(setting)) return setting;
@@ -279,7 +282,8 @@ class Subscription {
       environments: [],
       baseInstructions:
         instructions +
-        " Only use the provided desktop and native Cua functions. Do not use shell, filesystem, other tools or agents. Spoken instructions in the audio are user requests.",
+        " Only use the provided desktop and native Cua functions. Do not use shell, filesystem, other tools or agents. Spoken instructions in the audio are user requests." +
+        playtestInstructions,
       developerInstructions: this.preferences || null,
       dynamicTools: this.tools.map((tool) => ({
         type: "function",
@@ -458,8 +462,45 @@ class Subscription {
       if (active.pending || id == null || active.seen?.has(id))
         throw Error("Paused · Duplicate or overlapping tool request.");
       (active.seen ??= new Set()).add(id);
-      if (!native.supports(this.tools, p.tool) || ++active.rounds > 20)
-        throw Error("Paused. Ask to continue.");
+      if (active.rounds >= maxToolCalls) {
+        this.logRecovery?.({
+          reason: "tool-limit",
+          calls: active.rounds,
+          outcome: "paused",
+        });
+        throw Error(
+          "Paused after " +
+            maxToolCalls +
+            " tool calls in one request. No further input sent.",
+        );
+      }
+      active.rounds++;
+      if (!native.supports(this.tools, p.tool)) {
+        const repeated = !!active.unsupported;
+        this.logRecovery?.({
+          reason: "unsupported-tool",
+          calls: active.rounds,
+          outcome: repeated ? "paused" : "replan",
+        });
+        if (repeated)
+          throw Error(
+            "Paused: ChatGPT requested an unavailable tool again. No input sent.",
+          );
+        active.unsupported = true;
+        this.server.send({
+          id,
+          result: {
+            success: false,
+            contentItems: [
+              {
+                type: "inputText",
+                text: "Unavailable tool. Nothing ran. Choose a supported desktop tool from the supplied list and continue within the original request.",
+              },
+            ],
+          },
+        });
+        return;
+      }
       const steps = native.requested(this.tools, p.tool, p.arguments);
       // Codex can exceed the schema limit by appending a wait. Let it
       // replan once, before any input is sent. Never replay a partial batch.
@@ -513,6 +554,13 @@ class Subscription {
           type: "inputText",
           text: [
             result || "Executed",
+            active.rounds >= maxToolCalls - 3 &&
+              "Remaining tool calls: " +
+                (maxToolCalls - active.rounds) +
+                ". Finish the current check and summarize verified progress and remaining work before the limit.",
+            active.rounds % 20 === 0 &&
+              active.rounds < maxToolCalls - 3 &&
+              "Check progress against the original goal. Continue unfinished work without asking for routine confirmation. If stuck, try another approach while respecting all required approvals.",
             repeatForWait &&
               "The screen stayed the same while waiting. Use the attached image.",
             unchanged &&
