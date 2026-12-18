@@ -33,6 +33,7 @@ if (waylandOnly && !wayland) {
 const fs = require("node:fs");
 const path = require("node:path");
 const { Cua } = require("./cua");
+const { reviewModelAction } = require("./model-review");
 const { nativeStep, launch, modelTool, guide } = require("./cua-actions");
 const { setTimeout: delay } = require("node:timers/promises");
 const {
@@ -1442,14 +1443,22 @@ async function execute(steps, localOnly, resolveStep, batch) {
         throw Error("Pointer outside the primary display.");
       s = { ...s, x, y };
     }
+    const reviewAction = (step, ambiguous = false) =>
+      reviewModelAction({
+        mode: config.reviewMode,
+        forced:
+          ambiguous ||
+          localOnly ||
+          !!resolveStep ||
+          recovery.attempts > 0 ||
+          journal.active?.provider === "mcp",
+        approve: () => guard.approve({ step, signal }),
+        checkFocus,
+        delay,
+      });
     if (a === "visit") {
       const explicit = localOnly || webCommand(spoken(goal))?.text === s.text;
-      if (resolveStep || !explicit) {
-        if (!(await guard.approve({ step: s, signal })))
-          throw Error("Action cancelled");
-        await delay(85);
-        await checkFocus(true);
-      }
+      if (resolveStep || !explicit) await reviewAction(s);
       dispatch();
       await openWebsite(cua, s.text, signal, (url) => shell.openExternal(url));
       if (localOnly) return "Website requested · " + new URL(s.text).hostname;
@@ -1459,12 +1468,8 @@ async function execute(steps, localOnly, resolveStep, batch) {
       return guard.websiteRequested();
     }
     if (a === "cua" || a === "launch") {
-      const review = async (text) => {
-        if (!(await guard.approve({ step: { action: a, text }, signal })))
-          throw Error("Action cancelled");
-        await delay(85);
-        await checkFocus(true);
-      };
+      const review = (text, ambiguous) =>
+        reviewAction({ action: a, text }, ambiguous);
       if (a === "cua") {
         let complete;
         const output = await modelTool(
@@ -1496,7 +1501,7 @@ async function execute(steps, localOnly, resolveStep, batch) {
         false,
         browserContext(checkFocus),
         async (name) => {
-          await review("Open " + name + "?");
+          await review("Open " + name + "?", true);
           dispatch();
         },
         async () => {
