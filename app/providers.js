@@ -202,6 +202,12 @@ function saveConfig(config, prefs, storage, env = process.env) {
       id === "chatgpt" && typeof prefs.localVoice === "boolean"
         ? prefs.localVoice
         : !!config.localVoice,
+    effort:
+      id === "chatgpt"
+        ? effortLevels.includes(prefs.effort)
+          ? prefs.effort
+          : "auto"
+        : config.effort,
     speed:
       id === "chatgpt"
         ? ["priority", "ultrafast"].includes(prefs.speed)
@@ -286,6 +292,17 @@ function usableModel(id) {
 function supports(values, kind) {
   return Array.isArray(values) && values.includes(kind);
 }
+const effortLevels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultra",
+  "persistent",
+];
 function codexModels(data) {
   return (Array.isArray(data) ? data : [])
     .filter(
@@ -298,6 +315,11 @@ function codexModels(data) {
       id: m.model,
       audio: m.inputModalities.includes("audio"),
       preferred: !!m.isDefault,
+      efforts: effortLevels.filter(
+        (level) =>
+          Array.isArray(m.supportedReasoningEfforts) &&
+          m.supportedReasoningEfforts.some((e) => e?.reasoningEffort === level),
+      ),
       tiers: (Array.isArray(m.serviceTiers) ? m.serviceTiers : [])
         .filter((t) => ["priority", "ultrafast"].includes(t?.id))
         .map((t) => ({ id: t.id, name: t.name })),

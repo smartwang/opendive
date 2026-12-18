@@ -570,3 +570,48 @@ test("a local pause cancels a ChatGPT tool without closing the subscription", as
   assert.deepEqual(events, ["frame", "frame"]);
   bot.close();
 });
+
+test("ChatGPT effort is resolved per request from the live catalog", async () => {
+  for (const [mode, text, expected] of [
+    ["auto", "点击设置", "low"],
+    ["auto", "查看当前窗口", "medium"],
+    ["auto", "分析数据然后整理成表格", "high"],
+    ["auto", "排查反复失败的根因", "xhigh"],
+    ["auto", null, "high"],
+    ["persistent", "点击设置", "persistent"],
+    ["ultra", "点击设置", "low"],
+    ["high", "点击设置", "high"],
+  ]) {
+    class Catalog extends Mock {
+      async request(method, p) {
+        if (method === "model/list")
+          return {
+            data: [
+              {
+                model: "mock",
+                inputModalities: ["audio", "image"],
+                supportedReasoningEfforts: [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "persistent",
+                ].map((reasoningEffort) => ({ reasoningEffort })),
+              },
+            ],
+          };
+        return super.request(method, p);
+      }
+    }
+    const { bot } = client(Catalog, { effort: mode });
+    try {
+      await bot.ask(text, text ? null : "audio");
+      assert.equal(
+        bot.server.messages.find((m) => m.method === "turn/start").p.effort,
+        expected,
+      );
+    } finally {
+      bot.close();
+    }
+  }
+});

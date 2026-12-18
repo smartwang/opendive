@@ -17,6 +17,39 @@ const { instructions } = require("./realtime");
 const { Speech, noTranscript, beginUtterance } = require("./speech");
 const { takeProviderEnvironment } = require("./providers");
 const turnTimeout = 90000;
+// Effort belongs to a turn. A tool reply cannot change a running turn.
+function chooseEffort(levels, setting, text) {
+  if (levels.includes(setting)) return setting;
+  const task = (text || "").trim();
+  let desired = "medium";
+  if (!task) desired = "high";
+  else if (
+    /深入|复杂|反复|又失败|根因|彻底|深度|root cause|in.depth|keeps failing|complex/i.test(
+      task,
+    )
+  )
+    desired = "xhigh";
+  else if (
+    task.length > 90 ||
+    /分析|比较|排查|优化|设计|整理|汇总|批量|然后|接着|再把|最后|分别|并且|重试|继续|调试|analy[sz]e|debug|compare|then\b|investigate|summari[sz]e|retry/i.test(
+      task,
+    )
+  )
+    desired = "high";
+  else if (
+    task.length <= 30 &&
+    /^(点击|滚动|打开|切换|按下|关闭|放大|缩小|click\b|scroll\b|open\b|press\b|zoom\b)/i.test(
+      task,
+    )
+  )
+    desired = "low";
+  const order = ["low", "medium", "high", "xhigh"];
+  const index = order.indexOf(desired);
+  return [
+    ...order.slice(0, index + 1).reverse(),
+    ...order.slice(index + 1),
+  ].find((v) => levels.includes(v));
+}
 
 function command() {
   const win = process.platform === "win32";
@@ -229,6 +262,7 @@ class Subscription {
       : models[0];
     if (!model)
       throw Error("Select an available ChatGPT vision model in Settings.");
+    this.levels = model.efforts;
     this.hasAudio = model.audio;
     // Recheck the live account catalog before requesting higher usage.
     this.tier = model.tiers.find((t) => t.id === this.speed)?.id;
@@ -334,13 +368,14 @@ class Subscription {
     ];
     // The app server can emit turn notifications before its RPC response.
     // Keep them until we know which turn they belong to.
+    const effort = chooseEffort(this.levels, this.effort, text);
     const starting = (this.starting = { events: [] });
     let turn;
     try {
       ({ turn } = await this.server.request("turn/start", {
         threadId: this.threadId,
         input,
-        effort: "low",
+        ...(effort ? { effort } : {}),
         ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
       }));
     } finally {
@@ -355,6 +390,7 @@ class Subscription {
     this.current = {
       id: turn.id,
       reply: "",
+      effort,
       rounds: 0,
       lastFrame: frameHash(url),
       frameChanged: false,
@@ -365,12 +401,19 @@ class Subscription {
   deadline(active) {
     clearTimeout(this.timer);
     if (!active || active.pending) return;
-    this.timer = setTimeout(() => {
-      if (this.current === active)
-        this.fail(
-          "ChatGPT stopped responding. Check your connection and try again.",
-        );
-    }, turnTimeout);
+    this.timer = setTimeout(
+      () => {
+        if (this.current === active)
+          this.fail(
+            "ChatGPT stopped responding. Check your connection and try again.",
+          );
+      },
+      ["max", "ultra", "persistent"].includes(active.effort)
+        ? 600000
+        : ["high", "xhigh"].includes(active.effort)
+          ? 180000
+          : turnTimeout,
+    );
     this.timer.unref?.();
   }
   async receive(event) {

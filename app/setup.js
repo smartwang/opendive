@@ -189,7 +189,28 @@ function tabs(name) {
 }
 for (const tab of ["Connection", "Permissions", "Options"])
   $("tab" + tab).onclick = () => tabs(tab);
+let draftEffort = "auto";
+$("effort").onchange = () => {
+  draftEffort = $("effort").value;
+};
 function capabilities() {
+  const levels = choices.find((m) => m.id === modelId())?.efforts || [];
+  $("effortOptions").hidden = selected() !== "chatgpt" || !levels.length;
+  $("effort").replaceChildren(
+    new Option(tr("Auto"), "auto"),
+    ...levels.map(
+      (level) =>
+        new Option(
+          tr(
+            { xhigh: "Extra high", max: "Max" }[level] ||
+              level[0].toUpperCase() + level.slice(1),
+          ),
+          level,
+        ),
+    ),
+  );
+  $("effort").value = levels.includes(draftEffort) ? draftEffort : "auto";
+
   const tiers =
     selected() === "chatgpt" && choices.find((m) => m.id === modelId())?.tiers;
   $("speedOptions").hidden = !tiers?.length;
@@ -912,6 +933,7 @@ async function openSettings(
 ) {
   dive.send("stop");
   prefs = saved || (await dive.invoke("settings"));
+  draftEffort = prefs.effort || "auto";
   tested.clear();
   attempted.clear();
   first = !prefs.onboarded;
@@ -1020,6 +1042,7 @@ async function save(listen) {
       model: modelId(),
       baseUrl: id === "custom" ? customRoot : undefined,
       language: $("language").value,
+      effort: $("effortOptions").hidden ? prefs.effort : $("effort").value,
       speed: $("speed").value,
       localVoice: chatWhisper(),
       key: cred ? $("key").value.trim() : "",
