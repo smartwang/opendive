@@ -153,7 +153,32 @@ function voiceRevision(goal, steps, now = Date.now) {
     return revise(goal, text, actions);
   };
 }
-async function waitForIdle({ sample, check, signal, sleep = delay }) {
+// Compare small BGRA thumbnails only for timing. Input still requires a
+// fresh model observation and the normal full-resolution target checks.
+function settled(a, b) {
+  if (
+    !a ||
+    !b ||
+    a.focus !== b.focus ||
+    a.size !== b.size ||
+    !a.pixels.length ||
+    a.pixels.length !== b.pixels.length
+  )
+    return false;
+  let changed = 0;
+  for (let i = 0; i < a.pixels.length; i += 4) {
+    const delta =
+      Math.abs(a.pixels[i] - b.pixels[i]) +
+      Math.abs(a.pixels[i + 1] - b.pixels[i + 1]) +
+      Math.abs(a.pixels[i + 2] - b.pixels[i + 2]);
+    if (delta > 60 && ++changed > a.pixels.length / 400) return false;
+  }
+  return true;
+}
+async function waitForIdle({ sample, check, signal, sleep = delay, snapshot }) {
+  let previous,
+    stable = 0,
+    frames = 0;
   let anchor = await sample(),
     still = 0;
   for (let i = 0; i < 32; i++) {
@@ -165,7 +190,21 @@ async function waitForIdle({ sample, check, signal, sleep = delay }) {
     if (Math.hypot(p.x - anchor.x, p.y - anchor.y) > 2) {
       still = 0;
       anchor = p;
-    } else if (++still === 6) return true;
+      previous = undefined;
+      stable = frames = 0;
+    } else {
+      still++;
+      if (!snapshot && still >= 6) return true;
+      if (snapshot && still >= 4) {
+        const current = await snapshot();
+        signal.throwIfAborted();
+        check();
+        stable = settled(previous, current) ? stable + 1 : 0;
+        previous = current;
+        // Bound animation delays. This only permits fresh observation, never dispatch.
+        if (stable >= 2 || (++frames >= 10 && current)) return true;
+      }
+    }
   }
   return false;
 }
@@ -173,6 +212,9 @@ const beforeInput = (message) =>
   Object.assign(Error(message), { beforeInput: true });
 class Recovery {
   attempts = 0;
+  progress() {
+    this.attempts = 0;
+  }
   protectedSteps = [];
   protect(steps) {
     this.protectedSteps.push(
@@ -216,14 +258,39 @@ class Recovery {
     // No resubmission, including partial tool batches. Only return control
     // to the model through the provider's normal fresh-observation loop.
     if (!error.beforeInput || options.dispatched) throw error;
-    if (this.attempts >= 2)
+    const reason = /pointer|mouse/i.test(error.message)
+      ? "pointer"
+      : /keyboard|field/i.test(error.message)
+        ? "field"
+        : /focus|window|foreground/i.test(error.message)
+          ? "focus"
+          : /drag/i.test(error.message)
+            ? "drag"
+            : /click/i.test(error.message)
+              ? "click"
+              : "target";
+    const exhausted = this.attempts >= 8;
+    options.log?.({
+      reason,
+      attempt: this.attempts + 1,
+      outcome: exhausted ? "paused" : "replan",
+    });
+    if (exhausted)
       throw new InputPause(
-        "The target is still changing. No further input sent. Check the window and ask again.",
+        "Paused after 8 replans (" +
+          reason +
+          "). No further input sent. Check the window and ask again.",
       );
     this.attempts++;
     options.notify();
-    if (!(await waitForIdle(options)))
+    if (!(await waitForIdle(options))) {
+      options.log?.({
+        reason: "not-settled",
+        attempt: this.attempts,
+        outcome: "paused",
+      });
       throw Error("Waiting stopped. Check the active window and ask again.");
+    }
     options.signal.throwIfAborted();
     options.check();
     return (

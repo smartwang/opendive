@@ -153,7 +153,8 @@ test("after a partial batch, protect the first click and never resend the second
     /already sent/,
   );
   recovery.assertFresh({ ...first, x: 300 });
-  await recovery.replan(beforeInput("repaint"), idle);
+  for (let i = 1; i < 8; i++)
+    await recovery.replan(beforeInput("repaint"), idle);
   await assert.rejects(recovery.replan(beforeInput("repaint"), idle));
 });
 test("recovery never retries uncertain dispatch, cancellation, input takeover or endless movement", async () => {
@@ -405,4 +406,47 @@ test("catalogs exclude malformed, batch, text-only and tool-less entries", () =>
     ]).map((m) => m.id),
     ["good"],
   );
+});
+
+test("progress resets consecutive failures but not duplicate protection", async () => {
+  const r = new Recovery(),
+    events = [];
+  const step = { action: "type", text: "private" };
+  r.protect([step]);
+  for (let i = 0; i < 12; i++) {
+    await r.replan(beforeInput("keyboard private"), {
+      ...idle,
+      log: (e) => events.push(e),
+    });
+    r.progress();
+  }
+  assert(events.every((e) => e.attempt === 1 && e.reason === "field"));
+  assert(!JSON.stringify(events).includes("private"));
+  assert.throws(() => r.assertFresh(step), /already sent/);
+});
+test("wait for repaint and focus stability while tolerating small animation", async () => {
+  let count = 0;
+  assert(
+    await waitForIdle({
+      ...idle,
+      snapshot: () => {
+        count++;
+        const pixels = Buffer.alloc(400, count === 1 ? 255 : 0);
+        pixels[0] = (count % 2) * 255;
+        return { focus: count < 3 ? 1 : 2, pixels, size: "same" };
+      },
+    }),
+  );
+  assert.equal(count, 5);
+});
+test("no frames cannot authorize replanning and ongoing animation is bounded", async () => {
+  assert.equal(await waitForIdle({ ...idle, snapshot: () => null }), false);
+  let n = 0;
+  assert(
+    await waitForIdle({
+      ...idle,
+      snapshot: () => ({ pixels: Buffer.alloc(400, (++n % 2) * 255) }),
+    }),
+  );
+  assert.equal(n, 10);
 });

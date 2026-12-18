@@ -1270,6 +1270,35 @@ async function dispatchBatch(steps, localOnly, resolveStep) {
       dispatched,
       sent: batch.sent,
       sample: cursor,
+      async snapshot() {
+        const frame = await guard.read(true);
+        signal.throwIfAborted();
+        if (!frame) return null;
+        const image = nativeImage.createFromDataURL(frame);
+        if (image.isEmpty()) return null;
+        const { width, height } = image.getSize();
+        return {
+          focus: driver.active?.(),
+          size: width + "x" + height,
+          pixels: image
+            .resize({ width: 64, height: 36, quality: "good" })
+            .toBitmap(),
+        };
+      },
+      log(event) {
+        const file = path.join(app.getPath("userData"), "recovery.jsonl");
+        try {
+          const flag =
+            fs.existsSync(file) && fs.statSync(file).size > 131072 ? "w" : "a";
+          fs.writeFileSync(
+            file,
+            JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n",
+            { flag, mode: 0o600 },
+          );
+        } catch {
+          /* Diagnostics cannot block recovery. */
+        }
+      },
       check() {
         const reason = pauseReason(false, driver, bar, true);
         if (reason) throw new InputPause(reason);
@@ -1461,6 +1490,7 @@ async function execute(steps, localOnly, resolveStep, batch) {
       if (resolveStep || !explicit) await reviewAction(s);
       dispatch();
       await openWebsite(cua, s.text, signal, (url) => shell.openExternal(url));
+      if (!localOnly && !resolveStep && token === epoch) recovery.progress();
       if (localOnly) return "Website requested · " + new URL(s.text).hostname;
       // The same window can now contain a completely different tab.
       // No action from this frame may spill into it, even with the same HWND.
@@ -1487,6 +1517,8 @@ async function execute(steps, localOnly, resolveStep, batch) {
         signal.throwIfAborted();
         entry.state = complete === false ? "Unconfirmed" : "Sent";
         const change = changed() ? guard.focusChanged(s) : "";
+        if (complete === true && !resolveStep && token === epoch)
+          recovery.progress();
         if (complete !== undefined) {
           guard.invalidate();
           guard.unverified = !complete;
@@ -1511,6 +1543,7 @@ async function execute(steps, localOnly, resolveStep, batch) {
       );
       if (!localOnly) await guard.settle(220);
       signal.throwIfAborted();
+      if (!localOnly && !resolveStep && token === epoch) recovery.progress();
       if (!localOnly && changed()) return guard.focusChanged(s);
       continue;
     }
@@ -1532,6 +1565,14 @@ async function execute(steps, localOnly, resolveStep, batch) {
         index < steps.length - 1,
         a !== "open",
       );
+      if (
+        !resolveStep &&
+        token === epoch &&
+        feedback &&
+        !guard.unverified &&
+        !guard.awaitingScreen
+      )
+        recovery.progress();
       if (feedback) result = [result, feedback].filter(Boolean).join(" ");
     };
     if (["label", "box", "line"].includes(a)) {
