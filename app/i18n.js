@@ -233,6 +233,8 @@ const korean = {
   Remove: "삭제",
   Model: "모델",
   "Custom model ID": "사용자 지정 모델 ID",
+  "Game testing on Windows: maximize the game on the main display, then type /test 10m followed by your goal. Esc stops. Key screenshots of the main display and reports are saved in Documents/OpenDive-Playtests.":
+    "Windows 게임 테스트: 주 화면에서 게임을 최대화하고 /test 10m 뒤에 목표를 입력하세요. Esc로 중지합니다. 주 화면 캡처와 보고서는 문서/OpenDive-Playtests에 저장됩니다.",
   "Reasoning effort": "추론 강도",
   "Auto adjusts to each request. Higher levels may take longer and use more of your allowance.":
     "자동 모드는 요청에 따라 조정됩니다. 강도가 높을수록 시간과 사용량이 늘어날 수 있습니다.",
@@ -673,6 +675,8 @@ const simplifiedChinese = {
   Remove: "移除",
   Model: "模型",
   "Custom model ID": "自定义模型 ID",
+  "Game testing on Windows: maximize the game on the main display, then type /test 10m followed by your goal. Esc stops. Key screenshots of the main display and reports are saved in Documents/OpenDive-Playtests.":
+    "Windows 游戏测试：在主屏幕最大化游戏，输入 /试玩 10分钟 加测试目标。Esc 停止。主屏幕关键截图和报告保存到文档/OpenDive-Playtests。",
   "Reasoning effort": "思考强度",
   "Auto adjusts to each request. Higher levels may take longer and use more of your allowance.":
     "自动模式会根据每次请求调整强度。档位越高，等待时间可能越长，消耗的额度也可能越多。",
@@ -1207,6 +1211,8 @@ const traditionalChinese = {
   Remove: "移除",
   Model: "模型",
   "Custom model ID": "自訂模型 ID",
+  "Game testing on Windows: maximize the game on the main display, then type /test 10m followed by your goal. Esc stops. Key screenshots of the main display and reports are saved in Documents/OpenDive-Playtests.":
+    "Windows 遊戲測試：在主螢幕最大化遊戲，輸入 /test 10m 加測試目標。Esc 停止。主螢幕關鍵截圖與報告儲存於文件/OpenDive-Playtests。",
   "Reasoning effort": "思考強度",
   "Auto adjusts to each request. Higher levels may take longer and use more of your allowance.":
     "自動模式會依每次請求調整強度。較高的強度可能需要更多時間和額度。",

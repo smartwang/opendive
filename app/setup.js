@@ -195,6 +195,7 @@ $("effort").onchange = () => {
 };
 function capabilities() {
   const levels = choices.find((m) => m.id === modelId())?.efforts || [];
+  $("gameHelp").hidden = selected() !== "chatgpt";
   $("effortOptions").hidden = selected() !== "chatgpt" || !levels.length;
   $("effort").replaceChildren(
     new Option(tr("Auto"), "auto"),

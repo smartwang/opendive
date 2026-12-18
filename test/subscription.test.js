@@ -655,3 +655,117 @@ test("unsupported tool returns feedback once without dispatch", async () => {
     bot.close();
   }
 });
+
+const { Playtest, parseGame } = require("../app/playtest");
+const qaFS = require("node:fs");
+function trial(t) {
+  const root = qaFS.mkdtempSync(join(require("node:os").tmpdir(), "playtest-"));
+  let focus = 1,
+    now = 0;
+  const game = new Playtest({
+    minutes: 1,
+    goal: "test level 2",
+    root,
+    active: () => focus,
+    now: () => now,
+    expire: () => {},
+  });
+  t.after(() => {
+    game.finish("end");
+    qaFS.rmSync(root, { recursive: true, force: true });
+  });
+  return { game, blur: () => focus++, expire: () => (now = 61000) };
+}
+test("game command opts in explicitly and bounds duration", () => {
+  assert.equal(parseGame("test the game"), null);
+  assert.deepEqual(parseGame("/试玩 10分钟 测试第一关"), {
+    minutes: 10,
+    goal: "测试第一关",
+  });
+  assert.equal(parseGame("/test 61m too long").error.length > 0, true);
+  assert.equal(parseGame("/test goal").minutes, 15);
+});
+test("QA tools, fresh screen, checkpoint continuation, issue evidence and finish", async (t) => {
+  const { game } = trial(t);
+  let shots = 0;
+  const { bot, events } = client(Mock, {
+    game,
+    frame: async () => screenshot(++shots % 2 ? "red" : "blue"),
+  });
+  t.after(() => bot.close());
+  await bot.ask(game.goal);
+  const start = bot.server.messages.find((m) => m.method === "thread/start").p;
+  assert.deepEqual(
+    start.dynamicTools.map((t) => t.name),
+    ["desktop", "qa_observe", "qa_checkpoint", "qa_bug", "qa_finish"],
+  );
+  assert.match(start.baseInstructions, /qa_checkpoint/);
+  const call = (id, name, args) =>
+    bot.receive({
+      ...tool,
+      id,
+      params: { ...tool.params, tool: name, arguments: args },
+    });
+  const end = () =>
+    bot.receive({
+      method: "turn/completed",
+      params: { threadId: "test", turn: { id: "turn", status: "completed" } },
+    });
+  await call(1, "qa_observe", {});
+  assert.equal(
+    bot.server.messages.at(-1).result.contentItems[1].type,
+    "inputImage",
+  );
+  await bot.receive(
+    desktopCall(2, { action: "drag", x: 100, y: 100, toX: 800, toY: 800 }),
+  );
+  await call(3, "qa_checkpoint", {
+    state: "level2",
+    coverage: "tile",
+    next: "other tile",
+  });
+  await end();
+  const turns = bot.server.messages.filter((m) => m.method === "turn/start");
+  assert.equal(turns.length, 2);
+  assert.match(turns.at(-1).p.input.at(-1).text, /other tile/);
+  await call(4, "qa_bug", {
+    title: "piece disappears",
+    steps: "drag tile",
+    expected: "stays",
+    actual: "gone",
+    confidence: "suspected",
+  });
+  await call(5, "qa_finish", {
+    outcome: "blocked",
+    evidence: "no pieces left",
+  });
+  await end();
+  assert(!bot.current);
+  assert.equal(events.filter(Array.isArray).length, 1);
+  const report = qaFS.readFileSync(game.finish("ended"), "utf8");
+  for (const word of [
+    "drag 100",
+    "piece disappears",
+    "no pieces left",
+    "疑似缺陷",
+    "初始画面",
+  ])
+    assert(report.includes(word));
+  assert(qaFS.readdirSync(game.dir).length >= 4);
+});
+test("playtest refuses other apps, lost focus, expiration, stagnation and post-stop actions", (t) => {
+  const { game, blur } = trial(t);
+  game.begin("idle");
+  assert.throws(() => game.before([{ action: "launch" }]));
+  assert.throws(() => game.before([{ action: "press", text: "alt+tab" }]));
+  for (let i = 0; i < 5; i++) game.after("idle", "");
+  assert.throws(() => game.after("idle", ""), /画面未变/);
+  blur();
+  assert.throws(() => game.check(), /焦点/);
+  const r = trial(t);
+  r.expire();
+  assert.throws(() => r.game.check(), /上限/);
+  const b = trial(t);
+  b.game.finish("stop");
+  assert.throws(() => b.game.before([{ action: "click" }]));
+});

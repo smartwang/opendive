@@ -989,7 +989,19 @@ function cancel() {
   ui("speaker", null);
   if (!numbers.active) clearOverlay();
 }
+const { Playtest, parseGame } = require("./playtest");
+let gameRun = null;
+function closeGame(reason) {
+  if (!gameRun) return "";
+  const session = gameRun;
+  gameRun = null;
+  const file = session.finish(reason);
+  live?.close();
+  live = null;
+  return "\n试玩报告：" + file;
+}
 function stop(message = "") {
+  message += closeGame(message || "手动停止");
   if (journal.active?.provider === "mcp") mcpStopped?.();
   endTask(stopReason(message));
   studio.cancel();
@@ -1030,6 +1042,13 @@ function finish(message, replyProvider) {
     );
   else if (guard.unverified)
     message = tr("No visible change. Check the result before continuing.");
+  const report = closeGame(
+    verified ? "模型结束本轮，详见最后一次回复" : "结果待核实",
+  );
+  if (report) {
+    message += report;
+    replyProvider = undefined;
+  }
   endTask(verified ? "Finished" : "Check result");
   guard.reset(numbers.active);
   visibility?.restore();
@@ -1059,6 +1078,7 @@ function disarm() {
   pointerAtWait = null;
 }
 function pauseTask(reason) {
+  if (gameRun) return stop(tr(reason));
   if (journal.active?.provider === "mcp") mcpStopped?.();
   endTask(stopReason(reason));
   if (live) live.interrupt();
@@ -1388,6 +1408,7 @@ async function execute(steps, localOnly, resolveStep, batch) {
     const entry = (batch.entry = journal.step(s));
     const dispatch = () => {
       signal.throwIfAborted();
+      gameRun?.check();
       batch.inputs.push(s);
       entry.state = "Dispatching";
     };
@@ -1750,9 +1771,11 @@ function connect() {
   return (live = new Client(key, {
     tr,
     provider: mode,
-    nativeCatalog: ["minicpm", "ollama", "studio"].includes(mode)
-      ? undefined
-      : require("./driver-tools").catalog(cua, Client === Gemini),
+    game: gameRun,
+    nativeCatalog:
+      gameRun || ["minicpm", "ollama", "studio"].includes(mode)
+        ? undefined
+        : require("./driver-tools").catalog(cua, Client === Gemini),
     usage: (data) => journal.usage(data),
     needsScreen: () => guard.awaitingScreen,
     model: modelSettings(config, providerEnv)[mode],
@@ -1775,7 +1798,7 @@ function connect() {
           }
         : undefined,
     preferences: [
-      guide,
+      gameRun ? null : guide,
       languageInstructions(config.language),
       config.preferences,
     ]
@@ -1830,12 +1853,14 @@ function connect() {
     },
     frame: async (background = false) => {
       const token = epoch;
+      gameRun?.check();
       if (token !== epoch || reviewing()) return "";
       const count = reviewCount();
       const frame =
         background === true
           ? await media("frame")
           : await guard.capture(() => guard.takeFrame() || media("frame"));
+      gameRun?.check();
       return token === epoch && count === reviewCount() && !reviewing()
         ? frame
         : "";
@@ -2155,7 +2180,25 @@ ipcMain.on("command", (event, input) => {
 async function submit(event, input) {
   if (journal.active?.provider === "mcp") stop();
   if (typeof input !== "string" || !input.trim()) return;
-  if (editing && editing.provider === provider() && !isWorkflow(input)) {
+  const requestedGame = parseGame(input);
+  if (requestedGame?.error) return status(requestedGame.error);
+  if (
+    requestedGame &&
+    (provider() !== "chatgpt" ||
+      process.platform !== "win32" ||
+      simulation ||
+      voice)
+  )
+    return status(
+      "试玩需要 Windows 和 ChatGPT 连接，请先关闭模拟执行和语音会话。",
+    );
+  if (gameRun) stop("收到新指令，停止试玩");
+  if (
+    !requestedGame &&
+    editing &&
+    editing.provider === provider() &&
+    !isWorkflow(input)
+  ) {
     input = revise(editing.goal, input, editing.steps);
   }
   if (studio.running()) return status("Apps & tools is busy.");
@@ -2174,8 +2217,9 @@ async function submit(event, input) {
     if (match && !/\b(?:and|puis|et|then)\b/i.test(match[1]))
       step = { action: "launch", text: match[1].trim() };
   }
-  const target = !step && pointTarget(input, config.language);
-  const saved = isWorkflow(input);
+  if (requestedGame) step = null;
+  const target = !requestedGame && !step && pointTarget(input, config.language);
+  const saved = !requestedGame && isWorkflow(input);
   if (!saved && !step && !configured() && !target) {
     ui("setup", input);
     return;
@@ -2233,7 +2277,7 @@ async function submit(event, input) {
         arm();
         status(tr("Looking…"));
       }
-      if (await guard.point(input, config.language)) {
+      if (!requestedGame && (await guard.point(input, config.language))) {
         if (token === epoch) finish(tr("Marked"));
         return;
       }
@@ -2242,6 +2286,17 @@ async function submit(event, input) {
         finish(tr("Couldn’t match a control in the active window."));
         ui("setup", input);
         return;
+      }
+      if (requestedGame) {
+        live?.close();
+        live = null;
+        gameRun = new Playtest({
+          ...requestedGame,
+          root: path.join(app.getPath("documents"), "OpenDive-Playtests"),
+          active: () => driver.active?.(),
+          expire: () => stop("到达试玩时间上限"),
+        });
+        input = "Game QA goal: " + requestedGame.goal;
       }
       const client = connect();
       allowRevision(input);

@@ -271,7 +271,9 @@ class Subscription {
     this.tier = model.tiers.find((t) => t.id === this.speed)?.id;
     if (this.tier) this.speech.pauseBlocks = 13;
     this.selected?.(model.id);
-    this.tools = (await this.nativeCatalog) || [tool];
+    this.tools = this.game
+      ? require("./playtest").gameTools(tool)
+      : (await this.nativeCatalog) || [tool];
     const { thread } = await this.server.request("thread/start", {
       model: model.id,
       modelProvider: "openai",
@@ -280,10 +282,11 @@ class Subscription {
       sandbox: "read-only",
       approvalPolicy: "never",
       environments: [],
-      baseInstructions:
-        instructions +
-        " Only use the provided desktop and native Cua functions. Do not use shell, filesystem, other tools or agents. Spoken instructions in the audio are user requests." +
-        playtestInstructions,
+      baseInstructions: this.game
+        ? require("./playtest").instructions
+        : instructions +
+          " Only use the provided desktop and native Cua functions. Do not use shell, filesystem, other tools or agents. Spoken instructions in the audio are user requests." +
+          playtestInstructions,
       developerInstructions: this.preferences || null,
       dynamicTools: this.tools.map((tool) => ({
         type: "function",
@@ -363,6 +366,7 @@ class Subscription {
     this.status("Thinking…");
     const hint = this.observe && (await this.observe(url));
     if (this.closed || g !== this.generation) return;
+    if (this.game) text = this.game.begin(url) + "\n" + text;
     const input = [
       { type: "image", url },
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
@@ -372,7 +376,11 @@ class Subscription {
     ];
     // The app server can emit turn notifications before its RPC response.
     // Keep them until we know which turn they belong to.
-    const effort = chooseEffort(this.levels, this.effort, text);
+    const effort = chooseEffort(
+      this.levels,
+      this.effort,
+      this.game ? "分析游戏状态 " + text : text,
+    );
     const starting = (this.starting = { events: [] });
     let turn;
     try {
@@ -475,6 +483,32 @@ class Subscription {
         );
       }
       active.rounds++;
+      if (
+        this.game &&
+        (this.game.ending ||
+          require("./playtest").qaTools.some((t) => t.name === p.tool))
+      ) {
+        const game = this.game;
+        if (game.ending) throw Error("试玩已结束，未再执行操作。");
+        active.pending = true;
+        this.deadline(active);
+        game.check();
+        const image = p.tool === "qa_observe" ? await this.frame() : null;
+        if (this.current !== active) return;
+        if (image) {
+          await this.observe?.(image);
+          if (this.current !== active) return;
+          game.last = image;
+          active.lastFrame = frameHash(image);
+        }
+        const text = game.record(p.tool, p.arguments);
+        const contentItems = [{ type: "inputText", text }];
+        if (image) contentItems.push({ type: "inputImage", imageUrl: image });
+        active.pending = false;
+        this.deadline(active);
+        this.server.send({ id, result: { success: true, contentItems } });
+        return;
+      }
       if (!native.supports(this.tools, p.tool)) {
         const repeated = !!active.unsupported;
         this.logRecovery?.({
@@ -529,7 +563,9 @@ class Subscription {
       this.deadline(active);
       let result;
       try {
-        result = await this.act(modelSteps(steps));
+        const validated = modelSteps(steps);
+        this.game?.before(validated);
+        result = await this.act(validated);
       } catch (e) {
         if (this.current !== active) return;
         throw e;
@@ -540,6 +576,7 @@ class Subscription {
       if (this.current !== active) return;
       const hint = this.observe && (await this.observe(imageUrl));
       if (this.current !== active) return;
+      const guidance = this.game?.after(imageUrl, result);
       const hash = frameHash(imageUrl);
       const unchanged = hash && hash === active.lastFrame;
       // A wait immediately after a screen transition can leave the model
@@ -554,6 +591,7 @@ class Subscription {
           type: "inputText",
           text: [
             result || "Executed",
+            guidance,
             active.rounds >= maxToolCalls - 3 &&
               "Remaining tool calls: " +
                 (maxToolCalls - active.rounds) +
@@ -604,7 +642,19 @@ class Subscription {
       this.deadline(null);
       if (p.turn?.status !== "completed")
         throw Error(p.turn?.error?.message || "ChatGPT request interrupted.");
-      this.done(active.reply || "Done", Boolean(active.reply));
+      if (this.game?.checkpoint(active.reply || "")) {
+        this.status("继续试玩 · " + this.game.calls + " 次工具请求");
+        return this.ask(
+          "Continue testing the original goal. Use the new screenshot and previous observations, avoid repeating failed tactics. Goal: " +
+            this.game.goal,
+        );
+      }
+      this.done(
+        active.reply ||
+          this.game?.ending ||
+          (this.game ? "试玩结束，未确认达成目标" : "Done"),
+        Boolean(active.reply),
+      );
     }
   }
   abort(turnId) {
